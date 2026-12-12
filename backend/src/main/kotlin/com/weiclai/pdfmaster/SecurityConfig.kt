@@ -46,11 +46,15 @@ class SecurityConfig {
             .authorizeHttpRequests {
                 it
                     .requestMatchers(
+                        "/",
                         "/auth/**",
+                        "/docs",
                         "/docs/**",
                         "/login.html",
                         "/openapi/**",
+                        "/swagger-ui",
                         "/swagger-ui/**",
+                        "/swagger-ui.html",
                         "/actuator/health",
                         "/actuator/health/**",
                     ).permitAll()

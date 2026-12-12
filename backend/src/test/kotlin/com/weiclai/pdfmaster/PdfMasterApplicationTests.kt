@@ -202,6 +202,27 @@ class PdfMasterApplicationTests {
     }
 
     @Test
+    fun swaggerUiAndRootRedirectToAuthenticatedDocs() {
+        for (path in listOf("/", "/docs", "/docs/", "/swagger-ui", "/swagger-ui/", "/swagger-ui/index.html")) {
+            mockMvc
+                .perform(get(path))
+                .andExpect(status().isFound)
+                .andExpect(header().string(HttpHeaders.LOCATION, "/docs/index.html"))
+        }
+
+        mockMvc
+            .perform(get("/swagger-ui.html"))
+            .andExpect(status().isFound)
+
+        mockMvc
+            .perform(get("/swagger-ui/swagger-ui.css"))
+            .andExpect(status().isOk)
+        mockMvc
+            .perform(get("/swagger-ui/swagger-ui-bundle.js"))
+            .andExpect(status().isOk)
+    }
+
+    @Test
     fun docxConversionReturnsADocxAttachment() {
         val pdfBytes =
             PDDocument().use { document ->
