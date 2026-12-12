@@ -34,13 +34,15 @@ The Gradle wrapper is included, so a system-wide Gradle installation is not requ
 
 ## Run locally
 
-Set the public Supabase Auth configuration, then start the application from the repository root:
+Set the Firebase Auth and Google OAuth configuration, then start the application from the repository root:
 
 ```bash
 cd backend
-export SUPABASE_AUTH_URL=https://your-project.supabase.co
-export SUPABASE_AUTH_PUBLISHABLE_KEY=sb_publishable_your_key
-export SUPABASE_AUTH_REDIRECT_URI=http://localhost:8080/auth/callback
+export FIREBASE_PROJECT_ID=your-firebase-project-id
+export FIREBASE_WEB_API_KEY=your-firebase-web-api-key
+export GOOGLE_CLIENT_ID=your-google-oauth-web-client-id
+export GOOGLE_CLIENT_SECRET=your-google-oauth-web-client-secret
+export FIREBASE_AUTH_REDIRECT_URI=http://localhost:8080/auth/callback
 ./gradlew bootRun
 ```
 
@@ -48,15 +50,17 @@ On Windows PowerShell:
 
 ```powershell
 cd backend
-$env:SUPABASE_AUTH_URL = "https://your-project.supabase.co"
-$env:SUPABASE_AUTH_PUBLISHABLE_KEY = "sb_publishable_your_key"
-$env:SUPABASE_AUTH_REDIRECT_URI = "http://localhost:8080/auth/callback"
+$env:FIREBASE_PROJECT_ID = "your-firebase-project-id"
+$env:FIREBASE_WEB_API_KEY = "your-firebase-web-api-key"
+$env:GOOGLE_CLIENT_ID = "your-google-oauth-web-client-id"
+$env:GOOGLE_CLIENT_SECRET = "your-google-oauth-web-client-secret"
+$env:FIREBASE_AUTH_REDIRECT_URI = "http://localhost:8080/auth/callback"
 .\gradlew.bat bootRun
 ```
 
 The service starts on `http://localhost:8080` by default.
 
-Add `http://localhost:8080/auth/callback` to the allowed redirect URLs in Supabase Auth. Production must use its public HTTPS callback, for example `https://pdftoolbox.link/auth/callback`.
+Enable **Google** as a sign-in provider in Firebase Authentication (which displays the **Web client ID** and **Web client secret** under *Web SDK configuration*), and add `http://localhost:8080/auth/callback` to the OAuth client's **Authorized redirect URIs** in Google Cloud Console. Production must use its public HTTPS callback, for example `https://pdftoolbox.link/auth/callback`.
 
 ## Build, test, and format
 
@@ -73,10 +77,11 @@ The application JAR is written to `backend/build/libs/`.
 
 ## API
 
-Supabase handles Google login and issues JWTs. Spring completes the PKCE exchange and stores the access and refresh tokens in `Secure`, `HttpOnly`, `SameSite=Lax` cookies; tokens are never exposed to browser JavaScript or local storage. Spring refreshes the session, validates each JWT's signature, issuer, expiry, and `authenticated` audience, and requires a CSRF token for state-changing requests. All PDF endpoints use `multipart/form-data` under `/api/pdf`.
+Spring completes Google OAuth 2.0 PKCE login and exchanges the Google ID token with Firebase Authentication (`accounts:signInWithIdp`) for a Firebase ID token and refresh token, storing both in `Secure`, `HttpOnly`, `SameSite=Lax` cookies; tokens are never exposed to browser JavaScript or local storage. Spring refreshes the session via Firebase Secure Token API, validates each RS256 Firebase ID token's signature, issuer, expiry, and project audience, and requires a CSRF token for state-changing requests. All PDF endpoints use `multipart/form-data` under `/api/pdf`.
 
 | Method | Endpoint | Parameters | Result |
 | --- | --- | --- | --- |
+| `GET` | `/api/user/me` | None (uses session cookie) | Authenticated user info JSON (`uid`, `email`, `emailVerified`, `name`, `picture`, `signInProvider`) |
 | `POST` | `/api/pdf/combine` | `files`: multiple PDFs | `combined.pdf` |
 | `POST` | `/api/pdf/add-watermark` | `file`, `watermarkText`, `fontSize`, `rotation` | `watermarked.pdf` |
 | `POST` | `/api/pdf/convert` | `file`, `fileType`: `DOCX` or `PNG` | `word.docx` or `images.zip` |
@@ -96,9 +101,11 @@ Pull and run the prebuilt image from Docker Hub:
 ```bash
 docker pull weichunlai/pdf-master:latest
 docker run --rm -p 8080:8080 \
-  -e SUPABASE_AUTH_URL=https://your-project.supabase.co \
-  -e SUPABASE_AUTH_PUBLISHABLE_KEY=sb_publishable_your_key \
-  -e SUPABASE_AUTH_REDIRECT_URI=http://localhost:8080/auth/callback \
+  -e FIREBASE_PROJECT_ID=your-firebase-project-id \
+  -e FIREBASE_WEB_API_KEY=your-firebase-web-api-key \
+  -e GOOGLE_CLIENT_ID=your-google-oauth-web-client-id \
+  -e GOOGLE_CLIENT_SECRET=your-google-oauth-web-client-secret \
+  -e FIREBASE_AUTH_REDIRECT_URI=http://localhost:8080/auth/callback \
   weichunlai/pdf-master:latest
 ```
 

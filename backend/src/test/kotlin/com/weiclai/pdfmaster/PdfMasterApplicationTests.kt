@@ -1,5 +1,6 @@
 package com.weiclai.pdfmaster
 
+import com.weiclai.pdfmaster.controllers.UserController
 import com.weiclai.pdfmaster.pdf.FileType
 import com.weiclai.pdfmaster.pdf.PdfService
 import org.apache.pdfbox.pdmodel.PDDocument
@@ -20,20 +21,25 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.mock.web.MockMultipartFile
+import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.time.Instant
 
 @SpringBootTest(
     properties = [
-        "SUPABASE_AUTH_URL=https://example.supabase.co",
-        "SUPABASE_AUTH_PUBLISHABLE_KEY=sb_publishable_test",
+        "FIREBASE_PROJECT_ID=demo-project",
+        "FIREBASE_WEB_API_KEY=test-api-key",
+        "GOOGLE_CLIENT_ID=test-google-client-id",
+        "GOOGLE_CLIENT_SECRET=test-google-client-secret",
     ],
 )
 @AutoConfigureMockMvc
@@ -43,6 +49,9 @@ class PdfMasterApplicationTests {
 
     @Autowired
     private lateinit var pdfService: PdfService
+
+    @Autowired
+    private lateinit var userController: UserController
 
     @Test
     fun pdfApiRequiresCsrfAndAuthentication() {
@@ -74,10 +83,13 @@ class PdfMasterApplicationTests {
                 header().string(
                     HttpHeaders.LOCATION,
                     allOf(
-                        startsWith("https://example.supabase.co/auth/v1/authorize?provider=google"),
+                        startsWith("https://accounts.google.com/o/oauth2/v2/auth?"),
+                        containsString("client_id=test-google-client-id"),
+                        containsString("response_type=code"),
                         containsString("code_challenge="),
-                        containsString("code_challenge_method=s256"),
-                        containsString("redirect_to=http://localhost:8080/auth/callback"),
+                        containsString("code_challenge_method=S256"),
+                        containsString("redirect_uri=http://localhost:8080/auth/callback"),
+                        containsString("state="),
                     ),
                 ),
             ).andExpect(cookie().exists("__Host-pdf-master-oauth"))
@@ -85,6 +97,36 @@ class PdfMasterApplicationTests {
             .andExpect(cookie().path("__Host-pdf-master-oauth", "/"))
             .andExpect(cookie().secure("__Host-pdf-master-oauth", true))
             .andExpect(header().string("Clear-Site-Data", "\"storage\""))
+    }
+
+    @Test
+    fun callbackRejectsInvalidStateAndClearsFlowCookie() {
+        mockMvc
+            .perform(get("/auth/callback").param("code", "fake-code").param("state", "wrong-state"))
+            .andExpect(status().isFound)
+            .andExpect(header().string(HttpHeaders.LOCATION, "/login.html?error=invalid_login"))
+            .andExpect(cookie().maxAge("__Host-pdf-master-oauth", 0))
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+    }
+
+    @Test
+    fun logoutClearsSessionCookies() {
+        val csrfCookie =
+            mockMvc
+                .perform(get("/auth/session"))
+                .andReturn()
+                .response
+                .getCookie("XSRF-TOKEN")!!
+
+        mockMvc
+            .perform(
+                post("/auth/logout")
+                    .cookie(csrfCookie)
+                    .header("X-XSRF-TOKEN", csrfCookie.value),
+            ).andExpect(status().isNoContent)
+            .andExpect(cookie().maxAge("__Host-pdf-master-access", 0))
+            .andExpect(cookie().maxAge("__Host-pdf-master-refresh", 0))
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
     }
 
     @Test
@@ -114,6 +156,49 @@ class PdfMasterApplicationTests {
                     .header(HttpHeaders.ORIGIN, "https://attacker.example")
                     .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"),
             ).andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN))
+    }
+
+    @Test
+    fun userInfoRequiresAuthentication() {
+        mockMvc
+            .perform(get("/api/user/me"))
+            .andExpect(status().isUnauthorized)
+    }
+
+    @Test
+    fun userInfoReturnsFirebaseJwtClaims() {
+        val now = Instant.now()
+        val jwt =
+            Jwt
+                .withTokenValue("test-token")
+                .header("alg", "RS256")
+                .subject("firebase-uid-123")
+                .issuedAt(now)
+                .expiresAt(now.plusSeconds(3600))
+                .claim("email", "user@example.com")
+                .claim("email_verified", true)
+                .claim("name", "Test User")
+                .claim("picture", "https://example.com/avatar.png")
+                .claim("firebase", mapOf("sign_in_provider" to "google.com"))
+                .build()
+
+        val response = userController.me(jwt)
+
+        assertEquals("no-store", response.headers.cacheControl)
+        assertEquals("firebase-uid-123", response.body?.uid)
+        assertEquals("user@example.com", response.body?.email)
+        assertEquals(true, response.body?.emailVerified)
+        assertEquals("Test User", response.body?.name)
+        assertEquals("https://example.com/avatar.png", response.body?.picture)
+        assertEquals("google.com", response.body?.signInProvider)
+    }
+
+    @Test
+    fun openApiExposesUserInfoWithoutJwtParameter() {
+        mockMvc
+            .perform(get("/openapi"))
+            .andExpect(status().isOk)
+            .andExpect(content().string(containsString("\"/api/user/me\"")))
     }
 
     @Test
