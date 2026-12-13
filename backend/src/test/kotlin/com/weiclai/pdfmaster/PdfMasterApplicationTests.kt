@@ -4,6 +4,7 @@ import com.weiclai.pdfmaster.auth.FirebaseAuthController
 import com.weiclai.pdfmaster.auth.UserController
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.containsString
+import org.hamcrest.Matchers.hasItem
 import org.hamcrest.Matchers.startsWith
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,6 +15,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.oauth2.jwt.JwtDecoder
 import org.springframework.security.oauth2.jwt.JwtException
@@ -147,14 +149,16 @@ class PdfMasterApplicationTests {
         assertTrue(callbackCookies.any { it.startsWith("__Host-pdf-master-refresh=fb-refresh;") })
         assertTrue(callbackCookies.any { it.startsWith("__Host-pdf-master-oauth=;") && it.contains("Max-Age=0") })
 
+        val servletResponse = MockHttpServletResponse()
         val sessionResponse =
             controller.session(
                 accessToken = "expired-token",
                 refreshToken = "fb-refresh",
                 csrfToken = DefaultCsrfToken("X-XSRF-TOKEN", "_csrf", "csrf-val"),
+                response = servletResponse,
             )
         assertEquals(HttpStatus.NO_CONTENT, sessionResponse.statusCode)
-        val refreshedCookies = sessionResponse.headers[HttpHeaders.SET_COOKIE].orEmpty()
+        val refreshedCookies = servletResponse.getHeaders(HttpHeaders.SET_COOKIE)
         assertTrue(refreshedCookies.any { it.startsWith("__Host-pdf-master-access=fb-access-2;") })
         assertTrue(refreshedCookies.any { it.startsWith("__Host-pdf-master-refresh=fb-refresh-2;") })
         server.verify()
@@ -186,6 +190,7 @@ class PdfMasterApplicationTests {
             .perform(get("/auth/session"))
             .andExpect(status().isUnauthorized)
             .andExpect(cookie().exists("XSRF-TOKEN"))
+            .andExpect(header().stringValues(HttpHeaders.SET_COOKIE, hasItem(startsWith("XSRF-TOKEN="))))
             .andExpect(cookie().httpOnly("XSRF-TOKEN", false))
             .andExpect(cookie().secure("XSRF-TOKEN", true))
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))

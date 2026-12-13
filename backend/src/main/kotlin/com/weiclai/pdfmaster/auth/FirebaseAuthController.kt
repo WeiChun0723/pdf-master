@@ -2,6 +2,7 @@ package com.weiclai.pdfmaster.auth
 
 import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonProperty
+import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.CacheControl
@@ -148,6 +149,7 @@ class FirebaseAuthController(
         @CookieValue(name = ACCESS_TOKEN_COOKIE, required = false) accessToken: String?,
         @CookieValue(name = REFRESH_TOKEN_COOKIE, required = false) refreshToken: String?,
         csrfToken: CsrfToken,
+        response: HttpServletResponse,
     ): ResponseEntity<Void> {
         csrfToken.token
         if (accessToken != null && validForAnotherMinute(accessToken)) {
@@ -164,9 +166,11 @@ class FirebaseAuthController(
                 }
             }
         return if (refreshed != null) {
-            noStore(HttpStatus.NO_CONTENT, *sessionCookies(refreshed))
+            addCookies(response, *sessionCookies(refreshed))
+            noStore(HttpStatus.NO_CONTENT)
         } else {
-            noStore(HttpStatus.UNAUTHORIZED, *clearSessionCookies())
+            addCookies(response, *clearSessionCookies())
+            noStore(HttpStatus.UNAUTHORIZED)
         }
     }
 
@@ -258,6 +262,11 @@ class FirebaseAuthController(
             .build()
 
     private fun clearCookie(name: String): ResponseCookie = cookie(name, "", Duration.ZERO)
+
+    private fun addCookies(
+        response: HttpServletResponse,
+        vararg cookies: ResponseCookie,
+    ) = cookies.forEach { response.addHeader(HttpHeaders.SET_COOKIE, it.toString()) }
 
     private fun redirect(
         location: String,
