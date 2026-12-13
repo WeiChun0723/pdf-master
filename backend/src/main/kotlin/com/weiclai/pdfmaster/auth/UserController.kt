@@ -1,4 +1,4 @@
-package com.weiclai.pdfmaster.controllers
+package com.weiclai.pdfmaster.auth
 
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
@@ -28,20 +28,18 @@ class UserController {
         @Parameter(hidden = true)
         @AuthenticationPrincipal
         jwt: Jwt,
-    ): ResponseEntity<UserInfo> {
-        val firebase = jwt.getClaim<Map<String, Any>>("firebase")
-        val userInfo =
-            UserInfo(
-                uid = jwt.subject,
-                email = jwt.getClaimAsString("email"),
-                emailVerified = jwt.getClaimAsBoolean("email_verified"),
-                name = jwt.getClaimAsString("name"),
-                picture = jwt.getClaimAsString("picture"),
-                signInProvider = firebase?.get("sign_in_provider") as? String,
-            )
-        return ResponseEntity
+    ): ResponseEntity<UserInfo> =
+        ResponseEntity
             .ok()
             .cacheControl(CacheControl.noStore())
-            .body(userInfo)
-    }
+            .body(
+                UserInfo(
+                    uid = jwt.subject,
+                    email = jwt.getClaimAsString("email"),
+                    emailVerified = jwt.getClaimAsBoolean("email_verified"),
+                    name = jwt.getClaimAsString("name"),
+                    picture = jwt.getClaimAsString("picture"),
+                    signInProvider = jwt.getClaimAsMap("firebase")?.get("sign_in_provider") as? String,
+                ),
+            )
 }

@@ -1,11 +1,10 @@
-package com.weiclai.pdfmaster
+package com.weiclai.pdfmaster.auth
 
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.security.config.Customizer
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
-import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler
@@ -27,10 +26,10 @@ private const val CONTENT_SECURITY_POLICY =
 class SecurityConfig {
     @Bean
     fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
-        val csrfRepository = CookieCsrfTokenRepository.withHttpOnlyFalse()
-        csrfRepository.setCookieCustomizer {
-            it.secure(true).sameSite("Strict").path("/")
-        }
+        val csrfRepository =
+            CookieCsrfTokenRepository.withHttpOnlyFalse().apply {
+                setCookieCustomizer { it.secure(true).sameSite("Strict").path("/") }
+            }
 
         http
             .headers {
@@ -64,20 +63,15 @@ class SecurityConfig {
                     .denyAll()
             }.oauth2ResourceServer {
                 it
-                    .bearerTokenResolver(cookieBearerTokenResolver())
-                    .jwt(Customizer.withDefaults())
+                    .bearerTokenResolver { request ->
+                        if (request.servletPath.startsWith("/api/")) {
+                            request.cookies?.firstOrNull { cookie -> cookie.name == ACCESS_TOKEN_COOKIE }?.value
+                        } else {
+                            null
+                        }
+                    }.jwt(Customizer.withDefaults())
             }
 
         return http.build()
     }
-
-    @Bean
-    fun cookieBearerTokenResolver(): BearerTokenResolver =
-        BearerTokenResolver { request ->
-            if (request.servletPath.startsWith("/api/")) {
-                request.cookies?.firstOrNull { it.name == ACCESS_TOKEN_COOKIE }?.value
-            } else {
-                null
-            }
-        }
 }

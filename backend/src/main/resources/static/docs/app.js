@@ -1,3 +1,5 @@
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE"])
+
 function csrfToken() {
     const cookie = document.cookie
         .split("; ")
@@ -25,18 +27,20 @@ window.ui = SwaggerUIBundle({
         if (!path.startsWith("/api/")) return request
 
         await requireSession()
-        if (!["GET", "HEAD", "OPTIONS", "TRACE"].includes(request.method.toUpperCase())) {
-            request.headers["X-XSRF-TOKEN"] = csrfToken()
+        if (!SAFE_METHODS.has(request.method.toUpperCase())) {
+            const token = csrfToken()
+            if (token) request.headers["X-XSRF-TOKEN"] = token
         }
         return request
     },
 })
 
 document.querySelector("#logout").addEventListener("click", async () => {
+    const token = csrfToken()
     await fetch("/auth/logout", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "X-XSRF-TOKEN": csrfToken() },
+        headers: token ? { "X-XSRF-TOKEN": token } : {},
     })
     window.location.replace("/login.html")
 })

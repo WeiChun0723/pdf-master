@@ -19,7 +19,6 @@ PDF Master is a Kotlin and Spring Boot REST API for common PDF operations. It ca
 | Framework | Spring Boot 4.0.3, Spring Web MVC, and Spring Security |
 | Build | Gradle 9.3.1 wrapper |
 | PDF processing | Apache PDFBox 3.0.6 |
-| Word documents | Apache POI 5.5.1 |
 | API documentation | Springdoc OpenAPI 3.1.0 |
 | Quality and tests | ktlint and JUnit 5 |
 | Operations | Spring Boot Actuator, Docker, and Kubernetes |
@@ -136,11 +135,10 @@ The Deployment currently uses the `weichunlai/pdf-master:latest` image, and the 
 
 ```text
 .
-├── backend/
-│   ├── src/main/kotlin/       # Spring Boot application and PDF API
-│   ├── src/main/resources/    # Application configuration
-│   ├── src/test/kotlin/       # Application tests
-│   ├── Dockerfile             # Multi-stage container build
-│   └── *.yaml                 # Kubernetes manifests
-└── myke.yml                   # Repository task discovery
+└── backend/
+    ├── src/main/kotlin/       # Spring Boot application and PDF API
+    ├── src/main/resources/    # Application configuration
+    ├── src/test/kotlin/       # Application tests
+    ├── Dockerfile             # Multi-stage container build
+    └── *.yaml                 # Kubernetes manifests
 ```

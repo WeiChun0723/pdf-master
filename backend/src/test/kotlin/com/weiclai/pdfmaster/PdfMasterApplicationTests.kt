@@ -1,27 +1,26 @@
 package com.weiclai.pdfmaster
 
-import com.weiclai.pdfmaster.controllers.UserController
-import com.weiclai.pdfmaster.pdf.FileType
-import com.weiclai.pdfmaster.pdf.PdfService
-import org.apache.pdfbox.pdmodel.PDDocument
-import org.apache.pdfbox.pdmodel.PDPage
-import org.apache.pdfbox.pdmodel.PDPageContentStream
-import org.apache.pdfbox.pdmodel.common.PDRectangle
-import org.apache.pdfbox.pdmodel.font.PDType1Font
-import org.apache.pdfbox.pdmodel.font.Standard14Fonts
-import org.apache.poi.xwpf.usermodel.XWPFDocument
+import com.weiclai.pdfmaster.auth.FirebaseAuthController
+import com.weiclai.pdfmaster.auth.UserController
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.startsWith
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
-import org.springframework.mock.web.MockMultipartFile
 import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.security.oauth2.jwt.JwtDecoder
+import org.springframework.security.oauth2.jwt.JwtException
+import org.springframework.security.web.csrf.DefaultCsrfToken
+import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
+import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options
@@ -30,8 +29,8 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import org.springframework.web.client.RestClient
+import java.net.URI
 import java.time.Instant
 
 @SpringBootTest(
@@ -46,9 +45,6 @@ import java.time.Instant
 class PdfMasterApplicationTests {
     @Autowired
     private lateinit var mockMvc: MockMvc
-
-    @Autowired
-    private lateinit var pdfService: PdfService
 
     @Autowired
     private lateinit var userController: UserController
@@ -107,6 +103,61 @@ class PdfMasterApplicationTests {
             .andExpect(header().string(HttpHeaders.LOCATION, "/login.html?error=invalid_login"))
             .andExpect(cookie().maxAge("__Host-pdf-master-oauth", 0))
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+    }
+
+    @Test
+    fun callbackAndSessionRefreshExchangeFirebaseTokens() {
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        server
+            .expect(requestTo("https://oauth2.googleapis.com/token"))
+            .andRespond(withSuccess("""{"id_token":"google-id-token"}""", MediaType.APPLICATION_JSON))
+        server
+            .expect(requestTo("https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=test-api-key"))
+            .andRespond(
+                withSuccess(
+                    """{"idToken":"fb-access","refreshToken":"fb-refresh","expiresIn":"1800"}""",
+                    MediaType.APPLICATION_JSON,
+                ),
+            )
+        server
+            .expect(requestTo("https://securetoken.googleapis.com/v1/token?key=test-api-key"))
+            .andRespond(
+                withSuccess(
+                    """{"id_token":"fb-access-2","refresh_token":"fb-refresh-2","expires_in":"3600"}""",
+                    MediaType.APPLICATION_JSON,
+                ),
+            )
+
+        val controller =
+            FirebaseAuthController(
+                firebaseApiKey = "test-api-key",
+                googleClientId = "test-google-client-id",
+                googleClientSecret = "test-google-client-secret",
+                redirectUri = "http://localhost:8080/auth/callback",
+                jwtDecoder = JwtDecoder { throw JwtException("expired") },
+                restClient = builder.build(),
+            )
+
+        val callbackResponse = controller.callback("state123.verifier456", "auth-code", "state123", null)
+        assertEquals(HttpStatus.FOUND, callbackResponse.statusCode)
+        assertEquals(URI.create("/docs/index.html"), callbackResponse.headers.location)
+        val callbackCookies = callbackResponse.headers[HttpHeaders.SET_COOKIE].orEmpty()
+        assertTrue(callbackCookies.any { it.startsWith("__Host-pdf-master-access=fb-access;") })
+        assertTrue(callbackCookies.any { it.startsWith("__Host-pdf-master-refresh=fb-refresh;") })
+        assertTrue(callbackCookies.any { it.startsWith("__Host-pdf-master-oauth=;") && it.contains("Max-Age=0") })
+
+        val sessionResponse =
+            controller.session(
+                accessToken = "expired-token",
+                refreshToken = "fb-refresh",
+                csrfToken = DefaultCsrfToken("X-XSRF-TOKEN", "_csrf", "csrf-val"),
+            )
+        assertEquals(HttpStatus.NO_CONTENT, sessionResponse.statusCode)
+        val refreshedCookies = sessionResponse.headers[HttpHeaders.SET_COOKIE].orEmpty()
+        assertTrue(refreshedCookies.any { it.startsWith("__Host-pdf-master-access=fb-access-2;") })
+        assertTrue(refreshedCookies.any { it.startsWith("__Host-pdf-master-refresh=fb-refresh-2;") })
+        server.verify()
     }
 
     @Test
@@ -220,38 +271,5 @@ class PdfMasterApplicationTests {
         mockMvc
             .perform(get("/swagger-ui/swagger-ui-bundle.js"))
             .andExpect(status().isOk)
-    }
-
-    @Test
-    fun docxConversionReturnsADocxAttachment() {
-        val pdfBytes =
-            PDDocument().use { document ->
-                val page = PDPage(PDRectangle(200f, 200f))
-                document.addPage(page)
-                PDPageContentStream(document, page).use { content ->
-                    content.beginText()
-                    content.setFont(PDType1Font(Standard14Fonts.FontName.HELVETICA), 12f)
-                    content.newLineAtOffset(20f, 100f)
-                    content.showText("PDF Master")
-                    content.endText()
-                }
-                ByteArrayOutputStream().also { document.save(it) }.toByteArray()
-            }
-
-        val docx =
-            pdfService.convert(
-                MockMultipartFile("file", "source.pdf", MediaType.APPLICATION_PDF_VALUE, pdfBytes),
-                FileType.DOCX,
-            )
-
-        XWPFDocument(ByteArrayInputStream(docx)).use { document ->
-            assertEquals(
-                "PDF Master",
-                document.paragraphs
-                    .single()
-                    .text
-                    .trim(),
-            )
-        }
     }
 }

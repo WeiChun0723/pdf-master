@@ -1,6 +1,5 @@
-package com.weiclai.pdfmaster.controllers
+package com.weiclai.pdfmaster.pdf
 
-import com.weiclai.pdfmaster.pdf.PdfService
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
@@ -28,14 +27,15 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
 
 @WebMvcTest(
-    controllers = [PDFController::class],
+    controllers = [PdfController::class],
     excludeAutoConfiguration = [OAuth2ResourceServerAutoConfiguration::class],
 )
 @Import(PdfService::class)
 @AutoConfigureMockMvc(addFilters = false)
-class PDFControllerTest {
+class PdfControllerTest {
     @Autowired
     private lateinit var mockMvc: MockMvc
 
@@ -73,7 +73,7 @@ class PDFControllerTest {
             mockMvc
                 .perform(
                     multipart("/api/pdf/add-watermark")
-                        .file(pdfPart("file", "doc.pdf", pdfBytes("hello")))
+                        .file(pdfPart("file", "doc.pdf", pdfBytes("hello", pages = 2)))
                         .param("watermarkText", "CONFIDENTIAL"),
                 ).andExpect(status().isOk)
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF))
@@ -81,23 +81,56 @@ class PDFControllerTest {
                 .andReturn()
 
         Loader.loadPDF(result.response.contentAsByteArray).use { document ->
-            assertEquals(1, document.numberOfPages)
+            assertEquals(2, document.numberOfPages)
         }
     }
 
     @Test
-    fun convertDocxUsesWordContentType() {
+    fun watermarkRejectsInvalidParameters() {
+        val file = pdfPart("file", "doc.pdf", pdfBytes("hello"))
+
         mockMvc
-            .perform(
-                multipart("/api/pdf/convert")
-                    .file(pdfPart("file", "doc.pdf", pdfBytes("hello word")))
-                    .param("fileType", "DOCX"),
-            ).andExpect(status().isOk)
-            .andExpect(
-                content().contentType(
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                ),
-            ).andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=word.docx"))
+            .perform(multipart("/api/pdf/add-watermark").file(file).param("watermarkText", "   "))
+            .andExpect(status().isBadRequest)
+        mockMvc
+            .perform(multipart("/api/pdf/add-watermark").file(file).param("fontSize", "0"))
+            .andExpect(status().isBadRequest)
+        mockMvc
+            .perform(multipart("/api/pdf/add-watermark").file(file).param("watermarkText", "line1\nline2"))
+            .andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun convertDocxReturnsWordAttachment() {
+        val result =
+            mockMvc
+                .perform(
+                    multipart("/api/pdf/convert")
+                        .file(pdfPart("file", "doc.pdf", pdfBytes("PDF & <Master>")))
+                        .param("fileType", "DOCX"),
+                ).andExpect(status().isOk)
+                .andExpect(
+                    content().contentType(
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    ),
+                ).andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=word.docx"))
+                .andReturn()
+
+        val entries = mutableMapOf<String, ByteArray>()
+        ZipInputStream(ByteArrayInputStream(result.response.contentAsByteArray)).use { zip ->
+            generateSequence(zip::getNextEntry).forEach { entry ->
+                entries[entry.name] = zip.readBytes()
+            }
+        }
+        assertEquals(setOf("[Content_Types].xml", "_rels/.rels", "word/document.xml"), entries.keys)
+
+        val xml =
+            DocumentBuilderFactory
+                .newInstance()
+                .apply { isNamespaceAware = true }
+                .newDocumentBuilder()
+                .parse(ByteArrayInputStream(entries.getValue("word/document.xml")))
+        assertEquals("PDF & <Master>", xml.documentElement.textContent.trim())
     }
 
     @Test
@@ -148,13 +181,13 @@ class PDFControllerTest {
 }
 
 @WebMvcTest(
-    controllers = [PDFController::class],
+    controllers = [PdfController::class],
     excludeAutoConfiguration = [OAuth2ResourceServerAutoConfiguration::class],
 )
 @Import(PdfService::class)
 @AutoConfigureMockMvc(addFilters = false)
 @TestPropertySource(properties = ["pdf.max-pages=1"])
-class PDFControllerPageLimitTest {
+class PdfControllerPageLimitTest {
     @Autowired
     private lateinit var mockMvc: MockMvc
 
@@ -165,6 +198,16 @@ class PDFControllerPageLimitTest {
                 multipart("/api/pdf/convert")
                     .file(pdfPart("file", "doc.pdf", pdfBytes("page", pages = 2)))
                     .param("fileType", "DOCX"),
+            ).andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun combineRejectsOverMaxTotalPages() {
+        mockMvc
+            .perform(
+                multipart("/api/pdf/combine")
+                    .file(pdfPart("files", "a.pdf", pdfBytes("one")))
+                    .file(pdfPart("files", "b.pdf", pdfBytes("two"))),
             ).andExpect(status().isBadRequest)
     }
 }
@@ -178,7 +221,7 @@ private fun pdfPart(
 private fun pdfBytes(
     text: String,
     pages: Int = 1,
-): ByteArray {
+): ByteArray =
     PDDocument().use { document ->
         repeat(pages) {
             val page = PDPage(PDRectangle(200f, 200f))
@@ -191,8 +234,5 @@ private fun pdfBytes(
                 content.endText()
             }
         }
-        val out = ByteArrayOutputStream()
-        document.save(out)
-        return out.toByteArray()
+        ByteArrayOutputStream().also(document::save).toByteArray()
     }
-}

@@ -12,7 +12,7 @@ RUN ./gradlew bootJar --no-daemon -x test
 
 # --- Custom musl JRE (must match alpine runtime, not the glibc build JDK) ---
 FROM eclipse-temurin:25-jdk-alpine AS jre
-# java.desktop: PDFBox / ImageIO. jdk.crypto.ec: ES256 JWTs.
+# java.desktop: PDFBox / ImageIO. jdk.crypto.ec: TLS ECDHE.
 RUN apk add --no-cache binutils \
     && jlink \
         --add-modules java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.prefs,java.security.jgss,java.security.sasl,java.sql,java.xml,java.xml.crypto,jdk.charsets,jdk.crypto.ec,jdk.localedata,jdk.management,jdk.naming.dns,jdk.unsupported,jdk.zipfs \
